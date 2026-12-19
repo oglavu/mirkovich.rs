@@ -5,7 +5,6 @@ const labels = byId("wheel-labels");
 const center = byId("wheel-center");
 const proposalForm = byId("proposal-form");
 const ballotForm = byId("ballot-form");
-const scrollLink = byId("scroll-link");
 const rankingList = byId("ranking-list");
 const submitBallot = byId("submit-ballot");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -210,6 +209,9 @@ function renderResults() {
 function applyState(data) {
     const previousPhase = state?.phase;
     state = data;
+    const hasDetails = [1, 3, 5].includes(state.phase);
+    board.classList.toggle("has-details", hasDetails);
+    byId("details").hidden = !hasDetails;
     proposalForm.hidden = state.phase !== 1;
     ballotForm.hidden = state.phase !== 3;
     byId("results").hidden = state.phase !== 5;
@@ -217,6 +219,9 @@ function applyState(data) {
     renderWheel();
     if (state.phase === 3) renderRanking();
     if (state.phase === 5 && previousPhase !== 5) renderResults();
+    if (previousPhase && previousPhase !== state.phase && (state.phase === 5 || !hasDetails)) {
+        window.scrollTo(0, 0);
+    }
 }
 
 async function loadState() {
