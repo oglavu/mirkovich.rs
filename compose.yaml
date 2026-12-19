@@ -3,6 +3,8 @@ services:
     image: nginx/nginx-unprivileged:stable-alpine
     volumes:
       - ./website:/usr/share/nginx/html:ro
+      - ./putashestvija:/usr/share/nginx/putashestvija:ro
+      - ./nginx/putashestvija.conf:/etc/nginx/conf.d/putashestvija.conf:ro
     ports:
       - "127.0.0.1:8080:8080"
     security_opt:
