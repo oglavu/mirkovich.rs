@@ -10,6 +10,7 @@ The event starts in phase 1 with proposals open. Control it from the server with
 | Command | Action |
 | --- | --- |
 | `docker compose exec putashestvija python app.py phase` | Show the current phase and submission counts. |
+| `docker compose exec putashestvija python app.py proposals` | Print all columns and rows of the proposals table, including hidden destination names. |
 | `docker compose exec putashestvija python app.py phase 2` | Close proposals and display the wheel during pitches. |
 | `docker compose exec putashestvija python app.py phase 1` | Reopen proposals from phase 2. |
 | `docker compose exec putashestvija python app.py phase 3` | Open ranking submissions after the pitches. |

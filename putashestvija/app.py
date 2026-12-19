@@ -21,11 +21,21 @@ class RequestError(Exception):
         self.status = status
 
 
+def normalized_lower(value):
+    return unicodedata.normalize("NFKC", value).lower()
+
+
+def connect():
+    connection = sqlite3.connect(DATABASE, timeout=10)
+    connection.create_function("normalized_lower", 1, normalized_lower, deterministic=True)
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
 @contextmanager
 def database(write=False):
-    connection = sqlite3.connect(DATABASE, timeout=10)
+    connection = connect()
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
     try:
         with connection:
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -35,9 +45,11 @@ def database(write=False):
 
 
 def initialize():
-    with closing(sqlite3.connect(DATABASE, timeout=10)) as connection, connection:
+    with closing(connect()) as connection, connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript("""
+            BEGIN IMMEDIATE;
+
             CREATE TABLE IF NOT EXISTS event (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 phase INTEGER NOT NULL CHECK (phase BETWEEN 1 AND 5)
@@ -47,10 +59,10 @@ def initialize():
             CREATE TABLE IF NOT EXISTS proposals (
                 id INTEGER PRIMARY KEY,
                 nickname TEXT NOT NULL,
-                nickname_key TEXT NOT NULL UNIQUE,
-                city TEXT NOT NULL,
-                city_key TEXT NOT NULL UNIQUE
+                city TEXT NOT NULL
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS proposals_nickname_lower ON proposals(normalized_lower(nickname));
+            CREATE UNIQUE INDEX IF NOT EXISTS proposals_city_lower ON proposals(normalized_lower(city));
 
             CREATE TABLE IF NOT EXISTS rankings (
                 voter_id INTEGER NOT NULL REFERENCES proposals(id),
@@ -83,34 +95,47 @@ def text_field(data, field, limit):
     value = " ".join(unicodedata.normalize("NFC", value).split())
     if not value or len(value) > limit or any(unicodedata.category(char).startswith("C") for char in value):
         raise RequestError(f"Не мре. Мораш унети {field_name} (од 1 до {limit} знакова).")
-    return value, unicodedata.normalize("NFKC", value).casefold()
+    return value
 
 
 def submit_proposal(data):
-    nickname, nickname_key = text_field(data, "nickname", 40)
-    city, city_key = text_field(data, "city", 80)
+    nickname = text_field(data, "nickname", 40)
+    city = text_field(data, "city", 80)
     if not re.fullmatch(rf"{SERBIAN_LATIN_WORD}(?:[ '’-]{SERBIAN_LATIN_WORD})*", city.lower()):
         raise RequestError("Не мре. Назив места унесидер на српском језику, латиницом.")
     with database(write=True) as connection:
         if current_phase(connection) != 1:
             raise RequestError(f"Касно {nickname} на Косово стиже. Предлагање дестинација је завршено.", 409)
         existing = connection.execute(
-            "SELECT nickname_key FROM proposals WHERE city_key = ?", (city_key,)
+            "SELECT nickname FROM proposals WHERE normalized_lower(city) = normalized_lower(?)", (city,)
         ).fetchone()
-        if existing and existing["nickname_key"] != nickname_key:
+        if existing and normalized_lower(existing["nickname"]) != normalized_lower(nickname):
             raise RequestError(f"Касно {nickname} на Косово стиже. Та дестинација је већ предложена. Изаберидер другу.", 409)
         connection.execute("""
-            INSERT INTO proposals (nickname, nickname_key, city, city_key)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(nickname_key) DO UPDATE SET
-                nickname = excluded.nickname, city = excluded.city, city_key = excluded.city_key
-        """, (nickname, nickname_key, city, city_key))
+            INSERT INTO proposals (nickname, city)
+            VALUES (?, ?)
+            ON CONFLICT(normalized_lower(nickname)) DO UPDATE SET
+                nickname = excluded.nickname, city = excluded.city
+        """, (nickname, city))
 
 
 def ballot_counts(connection):
     participants = connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
     ballots = connection.execute("SELECT COUNT(DISTINCT voter_id) FROM rankings").fetchone()[0]
     return participants, ballots
+
+
+def show_proposals():
+    with database() as connection:
+        cursor = connection.execute("SELECT * FROM proposals ORDER BY id")
+        headers = [column[0] for column in cursor.description]
+        rows = [tuple(str(value) for value in row) for row in cursor]
+
+    widths = [max(len(value) for value in column) for column in zip(headers, *rows)]
+    print(" | ".join(header.ljust(width) for header, width in zip(headers, widths)))
+    print("-+-".join("-" * width for width in widths))
+    for row in rows:
+        print(" | ".join(value.ljust(width) for value, width in zip(row, widths)))
 
 
 def tally(connection):
@@ -123,14 +148,14 @@ def tally(connection):
 
 
 def submit_ballot(data):
-    nickname, nickname_key = text_field(data, "nickname", 40)
+    nickname = text_field(data, "nickname", 40)
     ranking = data.get("ranking")
     if not isinstance(ranking, list) or any(type(city_id) is not int for city_id in ranking):
         raise RequestError("Рангирајдер све дестинације пре слања гласа.")
     with database(write=True) as connection:
         if current_phase(connection) != 3:
             raise RequestError(f"Касно {nickname} на Косово стиже. Гласање је завршено.", 409)
-        voter = connection.execute("SELECT id FROM proposals WHERE nickname_key = ?", (nickname_key,)).fetchone()
+        voter = connection.execute("SELECT id FROM proposals WHERE normalized_lower(nickname) = normalized_lower(?)", (nickname,)).fetchone()
         if voter is None:
             raise RequestError(f"Касно {nickname} на Косово стиже. Користи исти надимак којим си послао предлог.")
         cities = {row[0] for row in connection.execute("SELECT id FROM proposals")}
@@ -164,21 +189,21 @@ def get_state():
                 SELECT p.nickname, EXISTS (
                     SELECT 1 FROM rankings r WHERE r.voter_id = p.id
                 ) AS voted
-                FROM proposals p ORDER BY p.nickname_key
+                FROM proposals p ORDER BY normalized_lower(p.nickname)
             """)
         ]
         if phase == 5:
             scores = [dict(row) for row in connection.execute("""
                 SELECT p.id, p.city AS name, s.score
                 FROM scores s JOIN proposals p ON p.id = s.city_id
-                ORDER BY p.city_key
+                ORDER BY normalized_lower(p.city)
             """)]
             rank_counts = {city["id"]: [0] * len(cities) for city in cities}
             votes = {}
             for row in connection.execute("""
                 SELECT voter.id, voter.nickname, r.city_id, r.rank
                 FROM rankings r JOIN proposals voter ON voter.id = r.voter_id
-                ORDER BY voter.nickname_key, r.rank
+                ORDER BY normalized_lower(voter.nickname), r.rank
             """):
                 vote = votes.setdefault(row["id"], {"nickname": row["nickname"], "ranking": []})
                 vote["ranking"].append(row["city_id"])
@@ -271,10 +296,14 @@ def main():
     parser = argparse.ArgumentParser(description="Putashestvija trip voting")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve")
+    commands.add_parser("proposals", help="Print the complete proposals table.")
     phase_command = commands.add_parser("phase")
     phase_command.add_argument("number", type=int, choices=range(1, 6), nargs="?")
     phase_command.add_argument("--force", action="store_true", help="Close voting early when moving to phase 5.")
     args = parser.parse_args()
+    if args.command == "proposals":
+        show_proposals()
+        return
     initialize()
     if args.command == "serve":
         ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
