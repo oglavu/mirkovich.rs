@@ -3,7 +3,7 @@ services:
     image: nginx/nginx-unprivileged:stable-alpine
     volumes:
       - ./website:/usr/share/nginx/html:ro
-      - ./putashestvija:/usr/share/nginx/putashestvija:ro
+      - ./putashestvija/static:/usr/share/nginx/putashestvija:ro
       - ./nginx/putashestvija.conf:/etc/nginx/conf.d/putashestvija.conf:ro
     ports:
       - "127.0.0.1:8080:8080"
@@ -11,6 +11,16 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  putashestvija:
+    build: ./putashestvija
+    volumes:
+      - putashestvija-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
 
   tunnel:
     image: cloudflare/cloudflared:latest
@@ -23,3 +33,6 @@ services:
       - public
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  putashestvija-data:

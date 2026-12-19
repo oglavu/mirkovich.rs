@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Putashestvija</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <main>
+        <section class="board" id="board" aria-label="Proposed destinations">
+            <div class="wheel" id="wheel">
+                <div class="wheel-labels" id="wheel-labels"></div>
+                <div class="wheel-center" id="wheel-center">Loading…</div>
+            </div>
+            <a class="scroll-link" id="scroll-link" href="#details" hidden></a>
+        </section>
+
+        <section class="details" id="details" hidden>
+            <form id="proposal-form" class="panel" hidden>
+                <h1>Where should we go?</h1>
+                <label for="proposal-nickname">Nickname</label>
+                <input id="proposal-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Your nickname">
+                <label for="proposal-city">Place</label>
+                <input id="proposal-city" name="city" maxlength="80" required placeholder="Your destination">
+                <button class="submit" type="submit">Submit place</button>
+                <p class="hint">Use the same nickname to change your proposal.</p>
+                <p class="message" id="proposal-message" role="status"></p>
+            </form>
+
+            <form id="ballot-form" class="panel" hidden>
+                <h1>Rank the destinations</h1>
+                <p class="hint">Tap in order of preference. Tap a ranked place again to free its number.</p>
+                <label for="ballot-nickname">Nickname</label>
+                <input id="ballot-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Your nickname">
+                <div class="ranking-header">
+                    <p id="rank-progress" aria-live="polite"></p>
+                    <button class="reset" id="reset-ranking" type="button">Clear ranking</button>
+                </div>
+                <div class="ranking-list" id="ranking-list"></div>
+                <button class="submit" type="submit" id="submit-ballot" disabled>Submit ranking</button>
+                <p class="message" id="ballot-message" role="status"></p>
+                <p class="hint" id="ballot-count"></p>
+            </form>
+
+            <div class="panel results" id="results" hidden>
+                <h1>Results</h1>
+                <table>
+                    <thead><tr><th scope="col">Place</th><th scope="col">Points</th></tr></thead>
+                    <tbody id="score-rows"></tbody>
+                </table>
+                <h2>Everyone's ranking</h2>
+                <div id="individual-votes"></div>
+            </div>
+        </section>
+        <p class="connection" id="connection" role="status" hidden>Connection lost. Reconnecting…</p>
+    </main>
+</body>
+</html>

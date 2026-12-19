@@ -1,0 +1,245 @@
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import unicodedata
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+DATABASE = Path(os.environ.get("DATABASE_PATH", "putashestvija.sqlite3"))
+
+
+class RequestError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+@contextmanager
+def database(write=False):
+    connection = sqlite3.connect(DATABASE, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield connection
+    finally:
+        connection.close()
+
+
+def initialize():
+    with closing(sqlite3.connect(DATABASE, timeout=10)) as connection, connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript("""
+            CREATE TABLE IF NOT EXISTS event (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                phase INTEGER NOT NULL CHECK (phase BETWEEN 1 AND 5)
+            );
+            INSERT OR IGNORE INTO event VALUES (1, 1);
+
+            CREATE TABLE IF NOT EXISTS proposals (
+                id INTEGER PRIMARY KEY,
+                nickname TEXT NOT NULL,
+                nickname_key TEXT NOT NULL UNIQUE,
+                city TEXT NOT NULL,
+                city_key TEXT NOT NULL UNIQUE
+            );
+
+            CREATE TABLE IF NOT EXISTS rankings (
+                voter_id INTEGER NOT NULL REFERENCES proposals(id),
+                city_id INTEGER NOT NULL REFERENCES proposals(id),
+                rank INTEGER NOT NULL CHECK (rank > 0),
+                PRIMARY KEY (voter_id, city_id),
+                UNIQUE (voter_id, rank)
+            );
+
+            CREATE TABLE IF NOT EXISTS scores (
+                city_id INTEGER PRIMARY KEY REFERENCES proposals(id),
+                score INTEGER NOT NULL
+            );
+        """)
+
+
+def current_phase(connection):
+    return connection.execute("SELECT phase FROM event WHERE id = 1").fetchone()[0]
+
+
+def set_phase(connection, phase):
+    connection.execute("UPDATE event SET phase = ? WHERE id = 1", (phase,))
+
+
+def text_field(data, field, limit):
+    value = data.get(field)
+    if not isinstance(value, str):
+        raise RequestError(f"Enter a {field}.")
+    value = " ".join(unicodedata.normalize("NFC", value).split())
+    if not value or len(value) > limit or any(unicodedata.category(char).startswith("C") for char in value):
+        raise RequestError(f"Enter a {field} between 1 and {limit} characters.")
+    return value, unicodedata.normalize("NFKC", value).casefold()
+
+
+def submit_proposal(data):
+    nickname, nickname_key = text_field(data, "nickname", 40)
+    city, city_key = text_field(data, "city", 80)
+    with database(write=True) as connection:
+        if current_phase(connection) != 1:
+            raise RequestError("Proposals are closed.", 409)
+        existing = connection.execute(
+            "SELECT nickname_key FROM proposals WHERE city_key = ?", (city_key,)
+        ).fetchone()
+        if existing and existing["nickname_key"] != nickname_key:
+            raise RequestError("That place has already been proposed. Choose another place.", 409)
+        connection.execute("""
+            INSERT INTO proposals (nickname, nickname_key, city, city_key)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(nickname_key) DO UPDATE SET
+                nickname = excluded.nickname, city = excluded.city, city_key = excluded.city_key
+        """, (nickname, nickname_key, city, city_key))
+
+
+def ballot_counts(connection):
+    participants = connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+    ballots = connection.execute("SELECT COUNT(DISTINCT voter_id) FROM rankings").fetchone()[0]
+    return participants, ballots
+
+
+def tally(connection):
+    set_phase(connection, 4)
+    connection.execute("""
+        INSERT INTO scores (city_id, score)
+        SELECT city_id, SUM(rank) FROM rankings GROUP BY city_id
+    """)
+    set_phase(connection, 5)
+
+
+def submit_ballot(data):
+    _, nickname_key = text_field(data, "nickname", 40)
+    ranking = data.get("ranking")
+    if not isinstance(ranking, list) or any(type(city_id) is not int for city_id in ranking):
+        raise RequestError("Rank every place before submitting.")
+    with database(write=True) as connection:
+        if current_phase(connection) != 3:
+            raise RequestError("Voting is closed.", 409)
+        voter = connection.execute("SELECT id FROM proposals WHERE nickname_key = ?", (nickname_key,)).fetchone()
+        if voter is None:
+            raise RequestError("Use the nickname you submitted your proposal with.")
+        cities = {row[0] for row in connection.execute("SELECT id FROM proposals")}
+        if len(ranking) != len(cities) or set(ranking) != cities:
+            raise RequestError("Rank every place exactly once before submitting.")
+        voter_id = voter["id"]
+        connection.execute("DELETE FROM rankings WHERE voter_id = ?", (voter_id,))
+        connection.executemany(
+            "INSERT INTO rankings (voter_id, city_id, rank) VALUES (?, ?, ?)",
+            [(voter_id, city_id, rank) for rank, city_id in enumerate(ranking, 1)],
+        )
+        participants, ballots = ballot_counts(connection)
+        if ballots == participants:
+            tally(connection)
+
+
+def get_state():
+    with database() as connection:
+        phase = current_phase(connection)
+        cities = [dict(row) for row in connection.execute(
+            "SELECT id, city AS name FROM proposals ORDER BY id"
+        )]
+        participants, ballots = ballot_counts(connection)
+        state = {"phase": phase, "cities": cities, "participants": participants, "ballots": ballots}
+        if phase == 5:
+            scores = [dict(row) for row in connection.execute("""
+                SELECT p.id, p.city AS name, s.score
+                FROM scores s JOIN proposals p ON p.id = s.city_id
+                ORDER BY s.score, p.city_key
+            """)]
+            best_score = scores[0]["score"]
+            state["winners"] = [score["id"] for score in scores if score["score"] == best_score]
+            state["scores"] = scores
+            votes = {}
+            for row in connection.execute("""
+                SELECT voter.id, voter.nickname, r.city_id, r.rank
+                FROM rankings r JOIN proposals voter ON voter.id = r.voter_id
+                ORDER BY voter.nickname_key, r.rank
+            """):
+                vote = votes.setdefault(row["id"], {"nickname": row["nickname"], "ranking": []})
+                vote["ranking"].append(row["city_id"])
+            state["votes"] = list(votes.values())
+        return state
+
+
+def change_phase(phase):
+    with database(write=True) as connection:
+        current = current_phase(connection)
+        if phase == current:
+            return phase
+        if (current, phase) not in {(1, 2), (2, 1), (2, 3)}:
+            raise RequestError("Open proposals (1), then pitches (2), then voting (3). Results are automatic.")
+        if phase == 2 and not connection.execute("SELECT 1 FROM proposals LIMIT 1").fetchone():
+            raise RequestError("At least one place must be proposed before closing proposals.")
+        set_phase(connection, phase)
+        return phase
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self, status, data):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/state":
+            self.send_json(200, get_state())
+        else:
+            self.send_json(404, {"error": "Not found."})
+
+    def do_POST(self):
+        try:
+            handlers = {"/api/proposals": submit_proposal, "/api/ballots": submit_ballot}
+            if self.path not in handlers:
+                raise RequestError("Not found.", 404)
+            if self.headers.get_content_type() != "application/json":
+                raise RequestError("Send JSON data.", 415)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 32768:
+                    raise ValueError
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise ValueError
+            except (ValueError, UnicodeError):
+                raise RequestError("Invalid request data.") from None
+            handlers[self.path](data)
+            self.send_json(200, get_state())
+        except RequestError as error:
+            self.send_json(error.status, {"error": str(error)})
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Putashestvija trip voting")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("serve")
+    phase_command = commands.add_parser("phase")
+    phase_command.add_argument("number", type=int, choices=range(1, 6), nargs="?")
+    args = parser.parse_args()
+    initialize()
+    if args.command == "serve":
+        ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+    else:
+        try:
+            if args.number is not None:
+                change_phase(args.number)
+            state = get_state()
+            print(f"Phase {state['phase']} | {state['participants']} proposals | {state['ballots']} ballots")
+        except RequestError as error:
+            sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main()

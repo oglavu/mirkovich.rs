@@ -1,0 +1,273 @@
+const byId = (id) => document.getElementById(id);
+const board = byId("board");
+const wheel = byId("wheel");
+const labels = byId("wheel-labels");
+const center = byId("wheel-center");
+const proposalForm = byId("proposal-form");
+const ballotForm = byId("ballot-form");
+const scrollLink = byId("scroll-link");
+const rankingList = byId("ranking-list");
+const submitBallot = byId("submit-ballot");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+let state = null;
+let citySignature = "";
+let wheelSignature = "";
+let ranking = new Map();
+let rankButtons = new Map();
+let orbitLabels = [];
+let radius = 0;
+let angle = 0;
+let lastFrame = 0;
+let busy = false;
+let pendingPoll = false;
+let mutationVersion = 0;
+
+function rememberNickname(nickname) {
+    try { localStorage.setItem("putashestvija-nickname", nickname); } catch { /* Optional convenience. */ }
+}
+
+try {
+    const saved = localStorage.getItem("putashestvija-nickname") || "";
+    byId("proposal-nickname").value = saved;
+    byId("ballot-nickname").value = saved;
+} catch { /* The forms also work without storage. */ }
+
+function layoutWheel() {
+    const size = wheel.clientWidth;
+    const count = orbitLabels.length;
+    const width = Math.max(66, Math.min(230, size * 0.26));
+    radius = Math.max(0, (size - width) / 2 - 5);
+    const circumference = 2 * Math.PI * radius;
+    const font = Math.max(10, Math.min(38, size * 0.044, circumference / Math.max(1, count) / 3.2));
+    for (const label of orbitLabels) {
+        if (!label) continue;
+        label.style.width = `${width}px`;
+        label.style.fontSize = `${font}px`;
+    }
+}
+
+function animateWheel(now) {
+    if (lastFrame && !reducedMotion.matches) {
+        angle = (angle + Math.min(now - lastFrame, 100) * 2 * Math.PI / 90000) % (2 * Math.PI);
+    }
+    lastFrame = now;
+    orbitLabels.forEach((label, index) => {
+        if (!label) return;
+        const position = angle + index * 2 * Math.PI / orbitLabels.length - Math.PI / 2;
+        const x = Math.cos(position) * radius;
+        const y = Math.sin(position) * radius;
+        label.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+    });
+    requestAnimationFrame(animateWheel);
+}
+
+new ResizeObserver(layoutWheel).observe(wheel);
+requestAnimationFrame(animateWheel);
+
+function renderWheel() {
+    const winners = new Set(state.winners || []);
+    const signature = JSON.stringify([state.phase, state.cities, [...winners]]);
+    if (signature !== wheelSignature) {
+        wheelSignature = signature;
+        labels.replaceChildren();
+        orbitLabels = state.cities.map((city) => {
+            if (winners.has(city.id)) return null;
+            const label = document.createElement("span");
+            label.className = "wheel-label";
+            label.textContent = city.name;
+            labels.append(label);
+            return label;
+        });
+        layoutWheel();
+        center.classList.toggle("winner", state.phase === 5);
+        center.replaceChildren();
+        if (state.phase === 5) {
+            for (const city of state.cities.filter((item) => winners.has(item.id))) {
+                const name = document.createElement("span");
+                name.className = "winner-name";
+                name.textContent = city.name;
+                center.append(name);
+            }
+        } else if (!state.cities.length) {
+            center.textContent = "No places yet";
+        }
+    }
+}
+
+function nextRank() {
+    const used = new Set(ranking.values());
+    for (let rank = 1; rank <= state.cities.length; rank++) {
+        if (!used.has(rank)) return rank;
+    }
+    return null;
+}
+
+function updateRanks() {
+    for (const [id, button] of rankButtons) {
+        const rank = ranking.get(id);
+        button.setAttribute("aria-pressed", String(rank !== undefined));
+        button.querySelector(".rank-number").textContent = rank ?? "";
+        button.setAttribute("aria-label", `${button.dataset.city}${rank ? `, rank ${rank}` : ", unranked"}`);
+    }
+    const next = nextRank();
+    byId("rank-progress").textContent = next === null ? "All places ranked" : `Next rank: ${next}`;
+    submitBallot.disabled = busy || ranking.size !== state.cities.length || !state.cities.length;
+}
+
+function renderRanking() {
+    const signature = JSON.stringify(state.cities);
+    if (signature !== citySignature) {
+        citySignature = signature;
+        ranking = new Map();
+        rankButtons = new Map();
+        rankingList.replaceChildren();
+        const cities = [...state.cities].sort((a, b) => a.name.localeCompare(b.name));
+        for (const city of cities) {
+            const button = document.createElement("button");
+            button.className = "rank-button";
+            button.type = "button";
+            button.dataset.city = city.name;
+            const label = document.createElement("span");
+            label.textContent = city.name;
+            const number = document.createElement("span");
+            number.className = "rank-number";
+            number.setAttribute("aria-hidden", "true");
+            button.append(label, number);
+            button.addEventListener("click", () => {
+                if (ranking.has(city.id)) ranking.delete(city.id);
+                else ranking.set(city.id, nextRank());
+                updateRanks();
+            });
+            rankButtons.set(city.id, button);
+            rankingList.append(button);
+        }
+    }
+    updateRanks();
+    byId("ballot-count").textContent = `${state.ballots} of ${state.participants} rankings submitted`;
+}
+
+byId("reset-ranking").addEventListener("click", () => {
+    ranking.clear();
+    updateRanks();
+});
+
+function renderResults() {
+    const names = new Map(state.cities.map((city) => [city.id, city.name]));
+    const scoreRows = byId("score-rows");
+    scoreRows.replaceChildren();
+    for (const result of state.scores) {
+        const row = document.createElement("tr");
+        row.classList.toggle("winning-score", state.winners.includes(result.id));
+        const name = document.createElement("td");
+        name.textContent = result.name;
+        const score = document.createElement("td");
+        score.textContent = result.score;
+        row.append(name, score);
+        scoreRows.append(row);
+    }
+    const votes = byId("individual-votes");
+    votes.replaceChildren();
+    for (const vote of state.votes) {
+        const card = document.createElement("section");
+        card.className = "individual-vote";
+        const nickname = document.createElement("h3");
+        nickname.textContent = vote.nickname;
+        const list = document.createElement("ol");
+        for (const city of vote.ranking) {
+            const item = document.createElement("li");
+            item.textContent = names.get(city);
+            list.append(item);
+        }
+        card.append(nickname, list);
+        votes.append(card);
+    }
+}
+
+function applyState(data) {
+    const previousPhase = state?.phase;
+    state = data;
+    const detailLink = { 1: "Propose a place ↓", 3: "Rank the places ↓", 5: "See the results ↓" }[state.phase];
+    board.classList.toggle("has-details", Boolean(detailLink));
+    scrollLink.hidden = !detailLink;
+    scrollLink.textContent = detailLink || "";
+    byId("details").hidden = !detailLink;
+    proposalForm.hidden = state.phase !== 1;
+    ballotForm.hidden = state.phase !== 3;
+    byId("results").hidden = state.phase !== 5;
+    renderWheel();
+    if (state.phase === 3) renderRanking();
+    if (state.phase === 5 && previousPhase !== 5) renderResults();
+    if (previousPhase && previousPhase !== state.phase) {
+        if (state.phase === 5 || !detailLink) window.scrollTo(0, 0);
+    }
+}
+
+async function loadState() {
+    if (busy || pendingPoll) return;
+    pendingPoll = true;
+    const version = mutationVersion;
+    try {
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("Unavailable");
+        const data = await response.json();
+        if (!busy && version === mutationVersion) applyState(data);
+        byId("connection").hidden = true;
+    } catch {
+        byId("connection").hidden = false;
+        if (!state) center.textContent = "Connecting…";
+    } finally {
+        pendingPoll = false;
+    }
+}
+
+async function submit(form, endpoint, data, message, success) {
+    if (busy) return;
+    busy = true;
+    mutationVersion++;
+    const button = form.querySelector(".submit");
+    button.disabled = true;
+    message.textContent = "Saving…";
+    try {
+        const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to save. Try again.");
+        rememberNickname(data.nickname);
+        byId("ballot-nickname").value = data.nickname;
+        byId("proposal-nickname").value = data.nickname;
+        message.textContent = success;
+        applyState(result);
+    } catch (error) {
+        message.textContent = error.message || "Unable to save. Try again.";
+    } finally {
+        busy = false;
+        button.disabled = false;
+        if (state?.phase === 3) updateRanks();
+        loadState();
+    }
+}
+
+proposalForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submit(proposalForm, "/api/proposals", {
+        nickname: byId("proposal-nickname").value,
+        city: byId("proposal-city").value,
+    }, byId("proposal-message"), "Your place is on the board.");
+});
+
+ballotForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (ranking.size !== state.cities.length) return;
+    const ordered = [...ranking.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+    submit(ballotForm, "/api/ballots", {
+        nickname: byId("ballot-nickname").value,
+        ranking: ordered,
+    }, byId("ballot-message"), "Your ranking is saved. You can update it until everyone has voted.");
+});
+
+loadState();
+setInterval(loadState, 3000);
