@@ -155,13 +155,14 @@ function renderRanking() {
 }
 
 function renderVoters() {
-    const visible = state.phase >= 3;
-    const voters = visible ? (state.voters || []) : [];
-    byId("voter-bar").hidden = !visible;
+    const proposals = state.phase <= 2;
+    const voters = state.voters || [];
+    byId("voter-bar").hidden = false;
     const signature = JSON.stringify([state.phase, voters]);
     if (signature === voterSignature) return;
     voterSignature = signature;
     const list = byId("voter-list");
+    list.setAttribute("aria-label", proposals ? "Предати предлози" : "Ток гласања");
     list.replaceChildren();
     for (const voter of voters) {
         const item = document.createElement("li");
@@ -169,10 +170,10 @@ function renderVoters() {
         name.textContent = voter.nickname;
         const dot = document.createElement("span");
         dot.className = "voter-dot";
-        dot.classList.toggle("voted", voter.voted);
+        dot.classList.toggle("voted", proposals || voter.voted);
         dot.classList.toggle("pending", state.phase === 3 && !voter.voted);
         dot.setAttribute("role", "img");
-        dot.setAttribute("aria-label", voter.voted ? "Глас је предат" : state.phase === 5 ? "Глас није предат" : "Чека се глас");
+        dot.setAttribute("aria-label", proposals ? "Предлог је предат" : voter.voted ? "Глас је предат" : state.phase === 5 ? "Глас није предат" : "Чека се глас");
         item.append(name, dot);
         list.append(item);
     }

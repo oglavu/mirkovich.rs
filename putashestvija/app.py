@@ -158,16 +158,15 @@ def get_state():
                 "SELECT id, city AS name FROM proposals ORDER BY id"
             )]
         state = {"phase": phase, "cities": cities, "participants": participants, "ballots": ballots}
-        if phase >= 3:
-            state["voters"] = [
-                {"nickname": row["nickname"], "voted": bool(row["voted"])}
-                for row in connection.execute("""
-                    SELECT p.nickname, EXISTS (
-                        SELECT 1 FROM rankings r WHERE r.voter_id = p.id
-                    ) AS voted
-                    FROM proposals p ORDER BY p.nickname_key
-                """)
-            ]
+        state["voters"] = [
+            {"nickname": row["nickname"], "voted": bool(row["voted"])}
+            for row in connection.execute("""
+                SELECT p.nickname, EXISTS (
+                    SELECT 1 FROM rankings r WHERE r.voter_id = p.id
+                ) AS voted
+                FROM proposals p ORDER BY p.nickname_key
+            """)
+        ]
         if phase == 5:
             scores = [dict(row) for row in connection.execute("""
                 SELECT p.id, p.city AS name, s.score
