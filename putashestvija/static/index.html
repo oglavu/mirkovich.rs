@@ -1,62 +1,62 @@
 <!doctype html>
-<html lang="en">
+<html lang="sr-Cyrl">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Putashestvija</title>
+    <title>Путашествија</title>
     <link rel="stylesheet" href="/styles.css?v=6">
-    <script src="/app.js?v=6" defer></script>
+    <script src="/app.js?v=7" defer></script>
 </head>
 <body>
     <main>
         <header class="voter-bar" id="voter-bar" hidden>
-            <ul id="voter-list" aria-label="Voting progress"></ul>
+            <ul id="voter-list" aria-label="Ток гласања"></ul>
         </header>
-        <section class="board" id="board" aria-label="Proposed destinations">
+        <section class="board" id="board" aria-label="Предложене дестинације">
             <div class="wheel" id="wheel">
                 <div class="wheel-labels" id="wheel-labels"></div>
-                <div class="wheel-center" id="wheel-center">Loading…</div>
+                <div class="wheel-center" id="wheel-center">Учитавање…</div>
             </div>
         </section>
 
         <section class="details" id="details" hidden>
             <form id="proposal-form" class="panel" hidden>
-                <h1>Where should we go?</h1>
-                <label for="proposal-nickname">Nickname</label>
-                <input id="proposal-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Your nickname">
-                <label for="proposal-city">Place</label>
-                <input id="proposal-city" name="city" maxlength="80" required placeholder="Your destination">
-                <button class="submit" type="submit">Submit place</button>
-                <p class="hint">Use the same nickname to change your proposal.</p>
+                <h1>Куда?</h1>
+                <label for="proposal-nickname">Надимак</label>
+                <input id="proposal-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Твој надимак">
+                <label for="proposal-city">Дестинација</label>
+                <input id="proposal-city" name="city" maxlength="80" required placeholder="Твој предлог">
+                <button class="submit" type="submit">Пошаљидер предлог</button>
+                <p class="hint">Користи исти надимак да измениш свој предлог.</p>
                 <p class="message" id="proposal-message" role="status"></p>
             </form>
 
             <form id="ballot-form" class="panel" hidden>
-                <h1>Rank the destinations</h1>
-                <p class="hint">Tap in order of preference. Tap a ranked place again to free its number.</p>
-                <label for="ballot-nickname">Nickname</label>
-                <input id="ballot-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Your nickname">
+                <h1>Поређајдер дестинације</h1>
+                <p class="hint">Изаберидер дестинације по жељеном редоследу. Тапни двапут да ослободиш ранг.</p>
+                <label for="ballot-nickname">Надимак</label>
+                <input id="ballot-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Твој надимак">
                 <div class="ranking-header">
                     <p id="rank-progress" aria-live="polite"></p>
-                    <button class="reset" id="reset-ranking" type="button">Clear ranking</button>
+                    <button class="reset" id="reset-ranking" type="button">Поништидер рангирање</button>
                 </div>
                 <div class="ranking-list" id="ranking-list"></div>
-                <button class="submit" type="submit" id="submit-ballot" disabled>Submit ranking</button>
+                <button class="submit" type="submit" id="submit-ballot" disabled>Пошаљидер глас</button>
                 <p class="message" id="ballot-message" role="status"></p>
                 <p class="hint" id="ballot-count"></p>
             </form>
 
             <div class="panel results" id="results" hidden>
-                <h1>Results</h1>
+                <h1>Резултати</h1>
                 <table>
-                    <thead><tr><th scope="col">Place</th><th scope="col" class="score-points"><span class="score-points-label">Points</span></th><th scope="col" class="score-tiebreaker" aria-label="Tiebreaker"></th></tr></thead>
+                    <thead><tr><th scope="col">Дестинација</th><th scope="col" class="score-points"><span class="score-points-label">Бодови</span></th><th scope="col" class="score-tiebreaker" aria-label="Критеријум за изједначене бодове"></th></tr></thead>
                     <tbody id="score-rows"></tbody>
                 </table>
-                <h2>Everyone's ranking</h2>
+                <h2>Ранг листе</h2>
                 <div id="individual-votes"></div>
             </div>
         </section>
-        <p class="connection" id="connection" role="status" hidden>Connection lost. Reconnecting…</p>
+        <p class="connection" id="connection" role="status" hidden>Нешто неће, ал ће поправимо…</p>
     </main>
 </body>
 </html>

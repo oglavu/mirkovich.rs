@@ -75,11 +75,12 @@ def set_phase(connection, phase):
 
 def text_field(data, field, limit):
     value = data.get(field)
+    field_name = {"nickname": "надимак", "city": "дестинацију"}[field]
     if not isinstance(value, str):
-        raise RequestError(f"Enter a {field}.")
+        raise RequestError(f"Дедер унеси {field_name}.")
     value = " ".join(unicodedata.normalize("NFC", value).split())
     if not value or len(value) > limit or any(unicodedata.category(char).startswith("C") for char in value):
-        raise RequestError(f"Enter a {field} between 1 and {limit} characters.")
+        raise RequestError(f"Не мре. Мораш унети {field_name} (од 1 до {limit} знакова).")
     return value, unicodedata.normalize("NFKC", value).casefold()
 
 
@@ -88,12 +89,12 @@ def submit_proposal(data):
     city, city_key = text_field(data, "city", 80)
     with database(write=True) as connection:
         if current_phase(connection) != 1:
-            raise RequestError("Proposals are closed.", 409)
+            raise RequestError(f"Касно {nickname} на Косово стиже. Предлагање дестинација је завршено.", 409)
         existing = connection.execute(
             "SELECT nickname_key FROM proposals WHERE city_key = ?", (city_key,)
         ).fetchone()
         if existing and existing["nickname_key"] != nickname_key:
-            raise RequestError("That place has already been proposed. Choose another place.", 409)
+            raise RequestError(f"Касно {nickname} на Косово стиже. Та дестинација је већ предложена. Изаберидер другу.", 409)
         connection.execute("""
             INSERT INTO proposals (nickname, nickname_key, city, city_key)
             VALUES (?, ?, ?, ?)
@@ -118,19 +119,19 @@ def tally(connection):
 
 
 def submit_ballot(data):
-    _, nickname_key = text_field(data, "nickname", 40)
+    nickname, nickname_key = text_field(data, "nickname", 40)
     ranking = data.get("ranking")
     if not isinstance(ranking, list) or any(type(city_id) is not int for city_id in ranking):
-        raise RequestError("Rank every place before submitting.")
+        raise RequestError("Рангирајдер све дестинације пре слања гласа.")
     with database(write=True) as connection:
         if current_phase(connection) != 3:
-            raise RequestError("Voting is closed.", 409)
+            raise RequestError(f"Касно {nickname} на Косово стиже. Гласање је завршено.", 409)
         voter = connection.execute("SELECT id FROM proposals WHERE nickname_key = ?", (nickname_key,)).fetchone()
         if voter is None:
-            raise RequestError("Use the nickname you submitted your proposal with.")
+            raise RequestError(f"Касно {nickname} на Косово стиже. Користи исти надимак којим си послао предлог.")
         cities = {row[0] for row in connection.execute("SELECT id FROM proposals")}
         if len(ranking) != len(cities) or set(ranking) != cities:
-            raise RequestError("Rank every place exactly once before submitting.")
+            raise RequestError("Рангирајдер сваку дестинацију тачно једном пре слања гласа.")
         voter_id = voter["id"]
         connection.execute("DELETE FROM rankings WHERE voter_id = ?", (voter_id,))
         connection.executemany(
@@ -229,15 +230,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             self.send_json(200, get_state())
         else:
-            self.send_json(404, {"error": "Not found."})
+            self.send_json(404, {"error": "Нема јбг."})
 
     def do_POST(self):
         try:
             handlers = {"/api/proposals": submit_proposal, "/api/ballots": submit_ballot}
             if self.path not in handlers:
-                raise RequestError("Not found.", 404)
+                raise RequestError("Нема јбг.", 404)
             if self.headers.get_content_type() != "application/json":
-                raise RequestError("Send JSON data.", 415)
+                raise RequestError("Пошаљи податке у ЈСОН формату.", 415)
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 32768:
@@ -246,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise ValueError
             except (ValueError, UnicodeError):
-                raise RequestError("Invalid request data.") from None
+                raise RequestError("Не ваља.") from None
             handlers[self.path](data)
             self.send_json(200, get_state())
         except RequestError as error:

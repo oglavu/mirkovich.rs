@@ -33,6 +33,13 @@ try {
     byId("ballot-nickname").value = saved;
 } catch { /* The forms also work without storage. */ }
 
+for (const input of document.querySelectorAll("input[required]")) {
+    input.addEventListener("invalid", () => {
+        if (input.validity.valueMissing) input.setCustomValidity("Попунидер ово поље.");
+    });
+    input.addEventListener("input", () => input.setCustomValidity(""));
+}
+
 function layoutWheel() {
     const size = wheel.clientWidth;
     const count = orbitLabels.length;
@@ -90,7 +97,7 @@ function renderWheel() {
                 center.append(name);
             }
         } else if (!state.cities.length) {
-            center.textContent = "No places yet";
+            center.textContent = "Дедер предлог стави доле.";
         }
     }
 }
@@ -108,10 +115,10 @@ function updateRanks() {
         const rank = ranking.get(id);
         button.setAttribute("aria-pressed", String(rank !== undefined));
         button.querySelector(".rank-number").textContent = rank ?? "";
-        button.setAttribute("aria-label", `${button.dataset.city}${rank ? `, rank ${rank}` : ", unranked"}`);
+        button.setAttribute("aria-label", `${button.dataset.city}${rank ? `, место ${rank}` : ", без додељеног места"}`);
     }
     const next = nextRank();
-    byId("rank-progress").textContent = next === null ? "All places ranked" : `Next rank: ${next}`;
+    byId("rank-progress").textContent = next === null ? "Браво! Све си рангирао." : `Следеће место: ${next}`;
     submitBallot.disabled = busy || ranking.size !== state.cities.length || !state.cities.length;
 }
 
@@ -122,7 +129,7 @@ function renderRanking() {
         ranking = new Map();
         rankButtons = new Map();
         rankingList.replaceChildren();
-        const cities = [...state.cities].sort((a, b) => a.name.localeCompare(b.name));
+        const cities = [...state.cities].sort((a, b) => a.name.localeCompare(b.name, "sr"));
         for (const city of cities) {
             const button = document.createElement("button");
             button.className = "rank-button";
@@ -144,7 +151,7 @@ function renderRanking() {
         }
     }
     updateRanks();
-    byId("ballot-count").textContent = `${state.ballots} of ${state.participants} rankings submitted`;
+    byId("ballot-count").textContent = `Још се чека: ${state.participants - state.ballots}`;
 }
 
 function renderVoters() {
@@ -163,7 +170,7 @@ function renderVoters() {
         dot.className = "voter-dot";
         dot.classList.toggle("voted", voter.voted);
         dot.setAttribute("role", "img");
-        dot.setAttribute("aria-label", voter.voted ? "Voted" : "Awaiting vote");
+        dot.setAttribute("aria-label", voter.voted ? "Глас је предат" : "Чека се глас");
         item.append(name, dot);
         list.append(item);
     }
@@ -242,13 +249,13 @@ async function loadState() {
     const version = mutationVersion;
     try {
         const response = await fetch("/api/state", { cache: "no-store" });
-        if (!response.ok) throw new Error("Unavailable");
+        if (!response.ok) throw new Error("Нема сигнала");
         const data = await response.json();
         if (!busy && version === mutationVersion) applyState(data);
         byId("connection").hidden = true;
     } catch {
         byId("connection").hidden = false;
-        if (!state) center.textContent = "Connecting…";
+        if (!state) center.textContent = "Лоадинг…";
     } finally {
         pendingPoll = false;
     }
@@ -260,7 +267,7 @@ async function submit(form, endpoint, data, message, success) {
     mutationVersion++;
     const button = form.querySelector(".submit");
     button.disabled = true;
-    message.textContent = "Saving…";
+    message.textContent = "Сејвује…";
     try {
         const response = await fetch(endpoint, {
             method: "POST",
@@ -268,14 +275,17 @@ async function submit(form, endpoint, data, message, success) {
             body: JSON.stringify(data),
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Unable to save. Try again.");
+        if (!response.ok) {
+            message.textContent = result.error || "Нешто неће. Покушај поново.";
+            return;
+        }
         rememberNickname(data.nickname);
         byId("ballot-nickname").value = data.nickname;
         byId("proposal-nickname").value = data.nickname;
         message.textContent = success;
         applyState(result);
-    } catch (error) {
-        message.textContent = error.message || "Unable to save. Try again.";
+    } catch {
+        message.textContent = "Нешто неће. Покушај поново.";
     } finally {
         busy = false;
         button.disabled = false;
@@ -289,7 +299,7 @@ proposalForm.addEventListener("submit", (event) => {
     submit(proposalForm, "/api/proposals", {
         nickname: byId("proposal-nickname").value,
         city: byId("proposal-city").value,
-    }, byId("proposal-message"), "Your place is on the board.");
+    }, byId("proposal-message"), "Браво!");
 });
 
 ballotForm.addEventListener("submit", (event) => {
@@ -299,7 +309,7 @@ ballotForm.addEventListener("submit", (event) => {
     submit(ballotForm, "/api/ballots", {
         nickname: byId("ballot-nickname").value,
         ranking: ordered,
-    }, byId("ballot-message"), "Your ranking is saved. You can update it until everyone has voted.");
+    }, byId("ballot-message"), "Твој глас је сачуван. Можеш га изменити док сви не гласају.");
 });
 
 loadState();
