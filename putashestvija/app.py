@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import unicodedata
@@ -11,6 +12,7 @@ from pathlib import Path
 
 
 DATABASE = Path(os.environ.get("DATABASE_PATH", "putashestvija.sqlite3"))
+SERBIAN_LATIN_WORD = r"[abcčćdđefghijklmnoprsštuvzž]+"
 
 
 class RequestError(Exception):
@@ -87,6 +89,8 @@ def text_field(data, field, limit):
 def submit_proposal(data):
     nickname, nickname_key = text_field(data, "nickname", 40)
     city, city_key = text_field(data, "city", 80)
+    if not re.fullmatch(rf"{SERBIAN_LATIN_WORD}(?:[ '’-]{SERBIAN_LATIN_WORD})*", city.lower()):
+        raise RequestError("Не мре. Назив места унесидер на српском језику, латиницом.")
     with database(write=True) as connection:
         if current_phase(connection) != 1:
             raise RequestError(f"Касно {nickname} на Косово стиже. Предлагање дестинација је завршено.", 409)
@@ -146,10 +150,13 @@ def submit_ballot(data):
 def get_state():
     with database() as connection:
         phase = current_phase(connection)
-        cities = [dict(row) for row in connection.execute(
-            "SELECT id, city AS name FROM proposals ORDER BY id"
-        )]
         participants, ballots = ballot_counts(connection)
+        if phase == 1:
+            cities = [{"id": index, "name": "?"} for index in range(1, participants + 1)]
+        else:
+            cities = [dict(row) for row in connection.execute(
+                "SELECT id, city AS name FROM proposals ORDER BY id"
+            )]
         state = {"phase": phase, "cities": cities, "participants": participants, "ballots": ballots}
         if phase >= 3:
             state["voters"] = [

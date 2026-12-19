@@ -108,6 +108,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .details { padding: 24px 24px 76px; }
 .panel { max-width: 520px; margin: 0 auto; }
 h1 { margin: 0 0 24px; font-size: clamp(26px, 5vw, 35px); letter-spacing: -.035em; line-height: 1.15; }
+#proposal-form h1 { margin-bottom: 10px; }
+.proposal-instruction { margin: 0 0 24px; font-size: clamp(19px, 4vw, 23px); font-weight: 700; }
 h2 { font-size: 22px; margin: 44px 0 20px; letter-spacing: -.025em; }
 label { display: block; font-size: 14px; font-weight: 600; margin: 18px 0 7px; }
 input {

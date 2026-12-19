@@ -82,7 +82,7 @@ function renderWheel() {
             if (winners.has(city.id)) return null;
             const label = document.createElement("span");
             label.className = "wheel-label";
-            label.textContent = city.name;
+            label.textContent = state.phase === 1 ? "?" : city.name;
             labels.append(label);
             return label;
         });
