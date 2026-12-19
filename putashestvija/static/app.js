@@ -158,7 +158,7 @@ function renderVoters() {
     const visible = state.phase >= 3;
     const voters = visible ? (state.voters || []) : [];
     byId("voter-bar").hidden = !visible;
-    const signature = JSON.stringify(voters);
+    const signature = JSON.stringify([state.phase, voters]);
     if (signature === voterSignature) return;
     voterSignature = signature;
     const list = byId("voter-list");
@@ -170,8 +170,9 @@ function renderVoters() {
         const dot = document.createElement("span");
         dot.className = "voter-dot";
         dot.classList.toggle("voted", voter.voted);
+        dot.classList.toggle("pending", state.phase === 3 && !voter.voted);
         dot.setAttribute("role", "img");
-        dot.setAttribute("aria-label", voter.voted ? "Глас је предат" : "Чека се глас");
+        dot.setAttribute("aria-label", voter.voted ? "Глас је предат" : state.phase === 5 ? "Глас није предат" : "Чека се глас");
         item.append(name, dot);
         list.append(item);
     }

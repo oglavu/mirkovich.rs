@@ -47,8 +47,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
     height: .75em;
     border: 1.5px solid #080808;
     border-radius: 50%;
-    animation: voter-blink 1.6s ease-in-out infinite;
 }
+.voter-dot.pending { animation: voter-blink 1.6s ease-in-out infinite; }
 .voter-dot.voted { background: #080808; animation: none; }
 @keyframes voter-blink { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
 
@@ -188,5 +188,5 @@ input::placeholder { color: #777; }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; }
-    .voter-dot { animation: none; }
+    .voter-dot.pending { animation: none; }
 }

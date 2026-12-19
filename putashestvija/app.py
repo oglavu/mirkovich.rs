@@ -203,13 +203,20 @@ def get_state():
         return state
 
 
-def change_phase(phase):
+def change_phase(phase, force=False):
+    if force and phase != 5:
+        raise RequestError("The --force option is only available for phase 5.")
     with database(write=True) as connection:
         current = current_phase(connection)
         if phase == current:
             return phase
+        if current == 3 and phase == 5 and force:
+            if ballot_counts(connection)[1] == 0:
+                raise RequestError("At least one ballot is required to calculate results.")
+            tally(connection)
+            return phase
         if (current, phase) not in {(1, 2), (2, 1), (2, 3)}:
-            raise RequestError("Open proposals (1), then pitches (2), then voting (3). Results are automatic.")
+            raise RequestError("Open proposals (1), then pitches (2), then voting (3). Results are automatic, or close voting early with phase 5 --force.")
         if phase == 2 and not connection.execute("SELECT 1 FROM proposals LIMIT 1").fetchone():
             raise RequestError("At least one place must be proposed before closing proposals.")
         set_phase(connection, phase)
@@ -260,14 +267,15 @@ def main():
     commands.add_parser("serve")
     phase_command = commands.add_parser("phase")
     phase_command.add_argument("number", type=int, choices=range(1, 6), nargs="?")
+    phase_command.add_argument("--force", action="store_true", help="Close voting early when moving to phase 5.")
     args = parser.parse_args()
     initialize()
     if args.command == "serve":
         ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
     else:
         try:
-            if args.number is not None:
-                change_phase(args.number)
+            if args.force or args.number is not None:
+                change_phase(args.number, force=args.force)
             state = get_state()
             print(f"Phase {state['phase']} | {state['participants']} proposals | {state['ballots']} ballots")
         except RequestError as error:
