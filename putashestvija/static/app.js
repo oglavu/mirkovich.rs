@@ -13,6 +13,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let state = null;
 let citySignature = "";
 let wheelSignature = "";
+let voterSignature = "";
 let ranking = new Map();
 let rankButtons = new Map();
 let orbitLabels = [];
@@ -147,6 +148,28 @@ function renderRanking() {
     byId("ballot-count").textContent = `${state.ballots} of ${state.participants} rankings submitted`;
 }
 
+function renderVoters() {
+    const voters = state.phase === 3 ? (state.voters || []) : [];
+    byId("voter-bar").hidden = state.phase !== 3;
+    const signature = JSON.stringify(voters);
+    if (signature === voterSignature) return;
+    voterSignature = signature;
+    const list = byId("voter-list");
+    list.replaceChildren();
+    for (const voter of voters) {
+        const item = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = voter.nickname;
+        const dot = document.createElement("span");
+        dot.className = "voter-dot";
+        dot.classList.toggle("voted", voter.voted);
+        dot.setAttribute("role", "img");
+        dot.setAttribute("aria-label", voter.voted ? "Voted" : "Awaiting vote");
+        item.append(name, dot);
+        list.append(item);
+    }
+}
+
 byId("reset-ranking").addEventListener("click", () => {
     ranking.clear();
     updateRanks();
@@ -187,20 +210,13 @@ function renderResults() {
 function applyState(data) {
     const previousPhase = state?.phase;
     state = data;
-    const detailLink = { 1: "Propose a place ↓", 3: "Rank the places ↓", 5: "See the results ↓" }[state.phase];
-    board.classList.toggle("has-details", Boolean(detailLink));
-    scrollLink.hidden = !detailLink;
-    scrollLink.textContent = detailLink || "";
-    byId("details").hidden = !detailLink;
     proposalForm.hidden = state.phase !== 1;
     ballotForm.hidden = state.phase !== 3;
     byId("results").hidden = state.phase !== 5;
+    renderVoters();
     renderWheel();
     if (state.phase === 3) renderRanking();
     if (state.phase === 5 && previousPhase !== 5) renderResults();
-    if (previousPhase && previousPhase !== state.phase) {
-        if (state.phase === 5 || !detailLink) window.scrollTo(0, 0);
-    }
 }
 
 async function loadState() {

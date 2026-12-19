@@ -4,11 +4,14 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Putashestvija</title>
-    <link rel="stylesheet" href="/styles.css">
-    <script src="/app.js" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=2">
+    <script src="/app.js?v=2" defer></script>
 </head>
 <body>
     <main>
+        <header class="voter-bar" id="voter-bar" hidden>
+            <ul id="voter-list" aria-label="Voting progress"></ul>
+        </header>
         <section class="board" id="board" aria-label="Proposed destinations">
             <div class="wheel" id="wheel">
                 <div class="wheel-labels" id="wheel-labels"></div>
