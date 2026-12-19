@@ -151,7 +151,7 @@ def get_state():
         )]
         participants, ballots = ballot_counts(connection)
         state = {"phase": phase, "cities": cities, "participants": participants, "ballots": ballots}
-        if phase == 3:
+        if phase >= 3:
             state["voters"] = [
                 {"nickname": row["nickname"], "voted": bool(row["voted"])}
                 for row in connection.execute("""

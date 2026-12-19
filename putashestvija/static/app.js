@@ -155,8 +155,9 @@ function renderRanking() {
 }
 
 function renderVoters() {
-    const voters = state.phase === 3 ? (state.voters || []) : [];
-    byId("voter-bar").hidden = state.phase !== 3;
+    const visible = state.phase >= 3;
+    const voters = visible ? (state.voters || []) : [];
+    byId("voter-bar").hidden = !visible;
     const signature = JSON.stringify(voters);
     if (signature === voterSignature) return;
     voterSignature = signature;
