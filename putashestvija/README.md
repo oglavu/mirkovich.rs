@@ -14,7 +14,7 @@ The event starts in phase 1 with proposals open. Control it from the server with
 | `docker compose exec putashestvija python app.py phase 1` | Reopen proposals from phase 2. |
 | `docker compose exec putashestvija python app.py phase 3` | Open ranking submissions after the pitches. |
 
-Every proposal nickname counts as one participant. Each participant must rank every destination exactly once. They can replace their ballot until the last participant submits. The server then automatically totals the ranks (phase 4) and publishes the winner and full results (phase 5). Tied lowest scores produce joint winners.
+Every proposal nickname counts as one participant. Each participant must rank every destination exactly once. They can replace their ballot until the last participant submits. The server then automatically totals the ranks (phase 4) and publishes the winner and full results (phase 5). The lowest total wins. Ties are broken by the most first-place rankings, then the most second-place rankings, and so on. Identical scores and rank counts produce joint winners.
 
 Nicknames are case-insensitive and act as the group's identity for submissions and voting.
 

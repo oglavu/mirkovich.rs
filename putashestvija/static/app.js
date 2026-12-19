@@ -184,8 +184,16 @@ function renderResults() {
         const name = document.createElement("td");
         name.textContent = result.name;
         const score = document.createElement("td");
+        score.className = "score-points";
         score.textContent = result.score;
-        row.append(name, score);
+        const tiebreaker = document.createElement("td");
+        tiebreaker.className = "score-tiebreaker";
+        if (result.tiebreakers?.length) {
+            const subscript = document.createElement("sub");
+            subscript.textContent = result.tiebreakers.map(({rank, count}) => `(${rank}: ${count})`).join(" ");
+            tiebreaker.append(subscript);
+        }
+        row.append(name, score, tiebreaker);
         scoreRows.append(row);
     }
     const votes = byId("individual-votes");
@@ -207,6 +215,7 @@ function renderResults() {
 }
 
 function applyState(data) {
+    const previousState = state;
     const previousPhase = state?.phase;
     state = data;
     const hasDetails = [1, 3, 5].includes(state.phase);
@@ -218,7 +227,10 @@ function applyState(data) {
     renderVoters();
     renderWheel();
     if (state.phase === 3) renderRanking();
-    if (state.phase === 5 && previousPhase !== 5) renderResults();
+    if (state.phase === 5 && (
+        previousPhase !== 5 ||
+        JSON.stringify([previousState.scores, previousState.winners]) !== JSON.stringify([state.scores, state.winners])
+    )) renderResults();
     if (previousPhase && previousPhase !== state.phase && (state.phase === 5 || !hasDetails)) {
         window.scrollTo(0, 0);
     }

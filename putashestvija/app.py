@@ -6,6 +6,7 @@ import sys
 import unicodedata
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import groupby, pairwise
 from pathlib import Path
 
 
@@ -163,11 +164,9 @@ def get_state():
             scores = [dict(row) for row in connection.execute("""
                 SELECT p.id, p.city AS name, s.score
                 FROM scores s JOIN proposals p ON p.id = s.city_id
-                ORDER BY s.score, p.city_key
+                ORDER BY p.city_key
             """)]
-            best_score = scores[0]["score"]
-            state["winners"] = [score["id"] for score in scores if score["score"] == best_score]
-            state["scores"] = scores
+            rank_counts = {city["id"]: [0] * len(cities) for city in cities}
             votes = {}
             for row in connection.execute("""
                 SELECT voter.id, voter.nickname, r.city_id, r.rank
@@ -176,6 +175,29 @@ def get_state():
             """):
                 vote = votes.setdefault(row["id"], {"nickname": row["nickname"], "ranking": []})
                 vote["ranking"].append(row["city_id"])
+                rank_counts[row["city_id"]][row["rank"] - 1] += 1
+
+            def result_key(score):
+                return score["score"], tuple(-count for count in rank_counts[score["id"]])
+
+            scores.sort(key=result_key)
+            best_result = result_key(scores[0])
+            state["winners"] = [score["id"] for score in scores if result_key(score) == best_result]
+
+            for _, tied_scores in groupby(scores, key=lambda score: score["score"]):
+                # Identical rank counts share a position. Compare adjacent distinct positions.
+                groups = [list(group) for _, group in groupby(tied_scores, key=result_key)]
+                for higher, lower in pairwise(groups):
+                    higher_counts = rank_counts[higher[0]["id"]]
+                    lower_counts = rank_counts[lower[0]["id"]]
+                    rank = next(i for i, (a, b) in enumerate(zip(higher_counts, lower_counts)) if a != b)
+                    for score in higher + lower:
+                        marker = {"rank": rank + 1, "count": rank_counts[score["id"]][rank]}
+                        markers = score.setdefault("tiebreakers", [])
+                        if marker not in markers:
+                            markers.append(marker)
+
+            state["scores"] = scores
             state["votes"] = list(votes.values())
         return state
 

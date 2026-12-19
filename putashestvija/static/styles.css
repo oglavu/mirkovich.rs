@@ -170,7 +170,10 @@ input::placeholder { color: #777; }
 .results table { border-collapse: collapse; width: 100%; }
 .results th, .results td { border-bottom: 1px solid #aaa; padding: 13px 0; text-align: left; overflow-wrap: anywhere; }
 .results th { font-size: 14px; font-weight: 600; }
-.results th:last-child, .results td:last-child { text-align: right; padding-left: 20px; font-variant-numeric: tabular-nums; }
+.results .score-points { text-align: center; width: 1%; min-width: 2ch; padding-left: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
+.results th.score-points { position: relative; }
+.score-points-label { position: absolute; top: 50%; left: calc(50% + 10px); transform: translate(-50%, -50%); }
+.results .score-tiebreaker { width: 1%; min-width: 5ch; padding-left: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .winning-score { font-weight: 700; }
 .individual-vote { border-bottom: 1px solid #aaa; padding: 14px 0; }
 .individual-vote h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
