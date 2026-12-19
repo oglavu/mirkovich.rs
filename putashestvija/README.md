@@ -20,3 +20,13 @@ Every proposal nickname counts as one participant. Each participant must rank ev
 Nicknames are case-insensitive and act as the group's identity for submissions and voting.
 
 The SQLite database is stored in the `putashestvija-data` Docker volume and survives container rebuilds and restarts. Keep that volume to retain the event data.
+
+## Testing
+
+Commands to clean database and transition to phase 1 clean:
+```
+docker compose stop putashestvija
+docker compose rm -f putashestvija
+docker volume rm mirkovichrs_putashestvija-data
+docker compose up -d putashestvija
+```
