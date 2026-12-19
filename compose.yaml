@@ -1,0 +1,23 @@
+services:
+  web:
+    image: nginx/nginx-unprivileged:stable-alpine
+    volumes:
+      - ./website:/usr/share/nginx/html:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - web
+    profiles:
+      - public
+    security_opt:
+      - no-new-privileges:true
