@@ -14,6 +14,8 @@ services:
 
   putashestvija:
     build: ./putashestvija
+    environment:
+      NOMINATIM_URL: ${NOMINATIM_URL:-https://nominatim.openstreetmap.org/search}
     volumes:
       - putashestvija-data:/data
     security_opt:

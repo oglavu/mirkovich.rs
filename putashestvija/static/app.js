@@ -5,6 +5,11 @@ const labels = byId("wheel-labels");
 const center = byId("wheel-center");
 const proposalForm = byId("proposal-form");
 const ballotForm = byId("ballot-form");
+const placeInput = byId("proposal-city");
+const searchButton = byId("search-place");
+const placeResults = byId("place-results");
+const placeMessage = byId("place-message");
+const submitProposal = byId("submit-proposal");
 const rankingList = byId("ranking-list");
 const submitBallot = byId("submit-ballot");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -22,6 +27,8 @@ let lastFrame = 0;
 let busy = false;
 let pendingPoll = false;
 let mutationVersion = 0;
+let searchVersion = 0;
+let selectedPlace = null;
 
 function rememberNickname(nickname) {
     try { localStorage.setItem("putashestvija-nickname", nickname); } catch { /* Optional convenience. */ }
@@ -39,6 +46,82 @@ for (const input of document.querySelectorAll("input[required]")) {
     });
     input.addEventListener("input", () => input.setCustomValidity(""));
 }
+
+function clearPlaceSelection() {
+    selectedPlace = null;
+    submitProposal.disabled = true;
+    placeResults.replaceChildren();
+    placeResults.hidden = true;
+    placeMessage.textContent = "";
+}
+
+placeInput.addEventListener("input", () => {
+    searchVersion++;
+    clearPlaceSelection();
+    searchButton.disabled = false;
+    byId("proposal-message").textContent = "";
+});
+
+function renderPlaceResults(places, query) {
+    placeResults.hidden = !places.length;
+    placeMessage.textContent = places.length ? "Изаберидер место." : "Нема пронађених места. Покушај са другим називом.";
+    for (const place of places) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "place-option";
+        button.setAttribute("aria-pressed", "false");
+        const name = document.createElement("strong");
+        name.textContent = place.name;
+        const description = document.createElement("small");
+        description.textContent = place.description;
+        button.append(name, description);
+        button.addEventListener("click", () => {
+            selectedPlace = {query, id: place.id};
+            placeInput.value = place.name;
+            for (const option of placeResults.querySelectorAll(".place-option")) {
+                option.setAttribute("aria-pressed", String(option === button));
+            }
+            placeMessage.textContent = "Место је изабрано.";
+            submitProposal.disabled = busy;
+        });
+        placeResults.append(button);
+    }
+}
+
+async function searchPlace() {
+    if (busy || searchButton.disabled || !placeInput.reportValidity()) return;
+    const query = placeInput.value;
+    const version = ++searchVersion;
+    clearPlaceSelection();
+    searchButton.disabled = true;
+    placeMessage.textContent = "Претражује се…";
+    try {
+        const response = await fetch("/api/places", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({city: query}),
+        });
+        const result = await response.json();
+        if (version !== searchVersion) return;
+        if (!response.ok) {
+            placeMessage.textContent = result.error || "Претрага није успела. Покушај поново.";
+            return;
+        }
+        renderPlaceResults(result.places, query);
+    } catch {
+        if (version === searchVersion) placeMessage.textContent = "Претрага није успела. Покушај поново.";
+    } finally {
+        if (version === searchVersion) searchButton.disabled = false;
+    }
+}
+
+searchButton.addEventListener("click", searchPlace);
+placeInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        searchPlace();
+    }
+});
 
 function layoutWheel() {
     const size = wheel.clientWidth;
@@ -291,7 +374,7 @@ async function submit(form, endpoint, data, message, success) {
         message.textContent = "Нешто неће. Покушај поново.";
     } finally {
         busy = false;
-        button.disabled = false;
+        button.disabled = form === proposalForm && !selectedPlace;
         if (state?.phase === 3) updateRanks();
         loadState();
     }
@@ -299,9 +382,11 @@ async function submit(form, endpoint, data, message, success) {
 
 proposalForm.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!selectedPlace) return;
     submit(proposalForm, "/api/proposals", {
         nickname: byId("proposal-nickname").value,
-        city: byId("proposal-city").value,
+        city: selectedPlace.query,
+        place_id: selectedPlace.id,
     }, byId("proposal-message"), "Браво!");
 });
 

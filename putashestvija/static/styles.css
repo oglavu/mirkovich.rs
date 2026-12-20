@@ -123,6 +123,17 @@ input {
     font-size: 16px;
 }
 input::placeholder { color: #777; }
+.place-search { display: flex; gap: 8px; }
+.place-search input { min-width: 0; }
+.place-search button { flex-shrink: 0; padding: 0 14px; border: 1px solid #111; color: #080808; background: #fff; font-weight: 600; }
+.place-search button:disabled { color: #777; cursor: default; }
+.place-results { border-top: 1px solid #aaa; margin-top: 12px; }
+.place-option { display: block; width: 100%; padding: 12px 10px; text-align: left; min-height: 55px; border: 0; border-bottom: 1px solid #aaa; background: #fff; color: #080808; overflow-wrap: anywhere; }
+.place-option strong, .place-option small { display: block; }
+.place-option small { font-size: 13px; margin-top: 3px; }
+.place-option[aria-pressed="true"] { background: #080808; color: #fff; }
+.place-attribution { font-size: 12px; }
+.place-attribution a { color: inherit; }
 .submit {
     margin-top: 24px;
     min-height: 52px;

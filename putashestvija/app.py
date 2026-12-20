@@ -4,15 +4,25 @@ import os
 import re
 import sqlite3
 import sys
+import time
 import unicodedata
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import groupby, pairwise
 from pathlib import Path
+from threading import Lock
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 
 DATABASE = Path(os.environ.get("DATABASE_PATH", "putashestvija.sqlite3"))
-SERBIAN_LATIN_WORD = r"[abcčćdđefghijklmnoprsštuvzž]+"
+NOMINATIM_URL = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
+SERBIAN_LATIN = "abcčćdđefghijklmnoprsštuvzž"
+SERBIAN_CYRILLIC = "абцчћдђефгхијклмнопрсштувзж"
+LATIN_TO_CYRILLIC = str.maketrans(SERBIAN_LATIN + SERBIAN_LATIN.upper(), SERBIAN_CYRILLIC + SERBIAN_CYRILLIC.upper())
+search_lock = Lock()
+last_search_time = 0.0
 
 
 class RequestError(Exception):
@@ -76,6 +86,11 @@ def initialize():
                 city_id INTEGER PRIMARY KEY REFERENCES proposals(id),
                 score INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS place_searches (
+                query TEXT PRIMARY KEY,
+                results TEXT NOT NULL
+            );
         """)
 
 
@@ -98,14 +113,93 @@ def text_field(data, field, limit):
     return value
 
 
+def is_cyrillic_name(value):
+    words = re.split(r"[ ,’'-]+", value)
+    return all(word and all(char.isalpha() and unicodedata.name(char, "").startswith("CYRILLIC") for char in word) for word in words)
+
+
+def validate_place_query(data):
+    query = text_field(data, "city", 80)
+    if not is_cyrillic_name(query):
+        raise RequestError("Не мре. Назив места унесидер ћирилицом.")
+    return query
+
+
+def cyrillic_place_name(result):
+    names = result.get("namedetails") or {}
+    for candidate in (names.get("name:sr-Cyrl"), names.get("name:sr"), names.get("name:sr-Latn"), result.get("name"), names.get("name")):
+        if not isinstance(candidate, str):
+            continue
+        name = " ".join(unicodedata.normalize("NFC", candidate).split())
+        for latin, cyrillic in (("dž", "џ"), ("lj", "љ"), ("nj", "њ")):
+            name = name.replace(latin.upper(), cyrillic.upper()).replace(latin.capitalize(), cyrillic.upper()).replace(latin, cyrillic)
+        name = name.translate(LATIN_TO_CYRILLIC)
+        if 0 < len(name) <= 80 and is_cyrillic_name(name):
+            return name
+    return None
+
+
+def fetch_places(query):
+    global last_search_time
+    params = urlencode({"q": query, "format": "jsonv2", "namedetails": 1, "addressdetails": 1,
+                        "featureType": "settlement", "limit": 8, "accept-language": "sr-Cyrl,sr,sr-Latn,en"})
+    request = Request(f"{NOMINATIM_URL}?{params}", headers={
+        "User-Agent": "Putashestvija/1.0 (https://putashestvija.mirkovich.rs)",
+        "Accept": "application/json",
+    })
+    time.sleep(max(0, 1.1 - (time.monotonic() - last_search_time)))
+    last_search_time = time.monotonic()
+    try:
+        with urlopen(request, timeout=10) as response:
+            results = json.load(response)
+        if not isinstance(results, list):
+            raise ValueError("Invalid geocoder response")
+    except (URLError, TimeoutError, ValueError, OSError) as error:
+        raise RequestError("Нешто неће. Пробај опет.", 503) from error
+
+    places = {}
+    for result in results:
+        if not isinstance(result, dict) or result.get("osm_type") not in {"node", "way", "relation"} or not isinstance(result.get("osm_id"), int):
+            continue
+        name = cyrillic_place_name(result)
+        if name:
+            place_id = f"{result['osm_type']}:{result['osm_id']}"
+            places[place_id] = {"id": place_id, "name": name, "description": result.get("display_name") or name}
+    return list(places.values())
+
+
+def search_places(data):
+    query = validate_place_query(data)
+    key = normalized_lower(query)
+    with search_lock:
+        with database() as connection:
+            if current_phase(connection) != 1:
+                raise RequestError("Предлагање дестинација је завршено.", 409)
+            cached = connection.execute("SELECT results FROM place_searches WHERE query = ?", (key,)).fetchone()
+        if cached is not None:
+            return {"places": json.loads(cached["results"])}
+
+        places = fetch_places(query)
+        with database(write=True) as connection:
+            if current_phase(connection) != 1:
+                raise RequestError("Предлагање дестинација је завршено.", 409)
+            connection.execute("INSERT INTO place_searches (query, results) VALUES (?, ?)", (key, json.dumps(places, ensure_ascii=False)))
+        return {"places": places}
+
+
 def submit_proposal(data):
     nickname = text_field(data, "nickname", 40)
-    city = text_field(data, "city", 80)
-    if not re.fullmatch(rf"{SERBIAN_LATIN_WORD}(?:[ '’-]{SERBIAN_LATIN_WORD})*", city.lower()):
-        raise RequestError("Не мре. Назив места унесидер на српском језику, латиницом.")
+    query = validate_place_query(data)
+    place_id = data.get("place_id")
     with database(write=True) as connection:
         if current_phase(connection) != 1:
             raise RequestError(f"Касно {nickname} на Косово стиже. Предлагање дестинација је завршено.", 409)
+        cached = connection.execute("SELECT results FROM place_searches WHERE query = ?", (normalized_lower(query),)).fetchone()
+        places = json.loads(cached["results"]) if cached else []
+        place = next((place for place in places if place["id"] == place_id), None)
+        if place is None:
+            raise RequestError("Изаберидер место из резултата претраге.")
+        city = place["name"]
         existing = connection.execute(
             "SELECT nickname FROM proposals WHERE normalized_lower(city) = normalized_lower(?)", (city,)
         ).fetchone()
@@ -272,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            handlers = {"/api/proposals": submit_proposal, "/api/ballots": submit_ballot}
+            handlers = {"/api/places": search_places, "/api/proposals": submit_proposal, "/api/ballots": submit_ballot}
             if self.path not in handlers:
                 raise RequestError("Нема јбг.", 404)
             if self.headers.get_content_type() != "application/json":
@@ -286,8 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
             except (ValueError, UnicodeError):
                 raise RequestError("Не ваља.") from None
-            handlers[self.path](data)
-            self.send_json(200, get_state())
+            result = handlers[self.path](data)
+            self.send_json(200, get_state() if result is None else result)
         except RequestError as error:
             self.send_json(error.status, {"error": str(error)})
 

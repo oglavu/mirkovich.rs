@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Путашествија</title>
-    <link rel="stylesheet" href="/styles.css?v=8">
-    <script src="/app.js?v=11" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=9">
+    <script src="/app.js?v=12" defer></script>
 </head>
 <body>
     <main>
@@ -22,12 +22,18 @@
         <section class="details" id="details" hidden>
             <form id="proposal-form" class="panel" hidden>
                 <h1>Куда?</h1>
-                <p class="proposal-instruction">Називе места уносидер на српском језику, латиницом.</p>
+                <p class="proposal-instruction">Називе места уносидер ћирилицом.</p>
                 <label for="proposal-nickname">Надимак</label>
                 <input id="proposal-nickname" name="nickname" maxlength="40" required autocomplete="nickname" placeholder="Твој надимак">
                 <label for="proposal-city">Дестинација</label>
-                <input id="proposal-city" name="city" maxlength="80" required placeholder="Твој предлог">
-                <button class="submit" type="submit">Пошаљидер предлог</button>
+                <div class="place-search">
+                    <input id="proposal-city" name="city" maxlength="80" required placeholder="Твој предлог" autocomplete="off" enterkeyhint="search">
+                    <button id="search-place" type="button">Пронађи</button>
+                </div>
+                <p class="message" id="place-message" role="status"></p>
+                <div class="place-results" id="place-results" aria-label="Резултати претраге места" hidden></div>
+                <p class="hint place-attribution">Подаци © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> доприносиоци.</p>
+                <button class="submit" type="submit" id="submit-proposal" disabled>Пошаљидер предлог</button>
                 <p class="hint">Користидер исти надимак да измениш свој предлог.</p>
                 <p class="message" id="proposal-message" role="status"></p>
             </form>
