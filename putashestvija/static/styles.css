@@ -87,6 +87,11 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
     will-change: transform;
 }
 
+a.wheel-label {
+    color: inherit;
+    text-underline-offset: .15em;
+}
+
 .wheel-center {
     position: relative;
     width: 48%;

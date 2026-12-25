@@ -163,7 +163,14 @@ function renderWheel() {
         labels.replaceChildren();
         orbitLabels = state.cities.map((city) => {
             if (winners.has(city.id)) return null;
-            const label = document.createElement("span");
+            const hasSlides = state.phase === 2 && city.slides_url;
+            const label = document.createElement(hasSlides ? "a" : "span");
+            if (hasSlides) {
+                label.href = city.slides_url;
+                label.target = "_blank";
+                label.rel = "noopener noreferrer";
+                label.setAttribute("aria-label", `Отвори презентацију за ${city.name}`);
+            }
             label.className = "wheel-label";
             label.textContent = state.phase === 1 ? "?" : city.name;
             labels.append(label);
@@ -387,6 +394,7 @@ proposalForm.addEventListener("submit", (event) => {
         nickname: byId("proposal-nickname").value,
         city: selectedPlace.query,
         place_id: selectedPlace.id,
+        slides_url: byId("proposal-slides").value.trim(),
     }, byId("proposal-message"), "Браво!");
 });
 

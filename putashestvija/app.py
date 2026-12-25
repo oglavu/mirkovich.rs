@@ -12,7 +12,7 @@ from itertools import groupby, pairwise
 from pathlib import Path
 from threading import Lock
 from urllib.error import URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -69,7 +69,8 @@ def initialize():
             CREATE TABLE IF NOT EXISTS proposals (
                 id INTEGER PRIMARY KEY,
                 nickname TEXT NOT NULL,
-                city TEXT NOT NULL
+                city TEXT NOT NULL,
+                slides_url TEXT
             );
             CREATE UNIQUE INDEX IF NOT EXISTS proposals_nickname_lower ON proposals(normalized_lower(nickname));
             CREATE UNIQUE INDEX IF NOT EXISTS proposals_city_lower ON proposals(normalized_lower(city));
@@ -92,6 +93,9 @@ def initialize():
                 results TEXT NOT NULL
             );
         """)
+        columns = connection.execute("PRAGMA table_info(proposals)")
+        if not any(column[1] == "slides_url" for column in columns):
+            connection.execute("ALTER TABLE proposals ADD COLUMN slides_url TEXT")
 
 
 def current_phase(connection):
@@ -187,8 +191,35 @@ def search_places(data):
         return {"places": places}
 
 
+def validate_slides_url(value):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    error = "Унесидер исправан Google Slides или Google Drive линк за презентацију."
+    if not isinstance(value, str):
+        raise RequestError(error)
+    value = value.strip()
+    if len(value) > 2048 or re.search(r"[\s\x00-\x1f\x7f\\]", value):
+        raise RequestError(error)
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        raise RequestError(error) from None
+    if url.scheme == "https":
+        if url.netloc.lower() == "docs.google.com" and re.match(
+            r"^/presentation/(?:u/\d+/)?d/(?:e/)?[\w-]+(?:/|$)", url.path
+        ):
+            return value
+        if url.netloc.lower() == "drive.google.com" and (
+            re.match(r"^/file/d/[\w-]+(?:/|$)", url.path)
+            or (url.path == "/open" and re.search(r"(?:^|&)id=[\w-]+(?:&|$)", url.query))
+        ):
+            return value
+    raise RequestError(error)
+
+
 def submit_proposal(data):
     nickname = text_field(data, "nickname", 40)
+    slides_url = validate_slides_url(data.get("slides_url"))
     query = validate_place_query(data)
     place_id = data.get("place_id")
     with database(write=True) as connection:
@@ -206,11 +237,12 @@ def submit_proposal(data):
         if existing and normalized_lower(existing["nickname"]) != normalized_lower(nickname):
             raise RequestError(f"Касно {nickname} на Косово стиже. Та дестинација је већ предложена. Изаберидер другу.", 409)
         connection.execute("""
-            INSERT INTO proposals (nickname, city)
-            VALUES (?, ?)
+            INSERT INTO proposals (nickname, city, slides_url)
+            VALUES (?, ?, ?)
             ON CONFLICT(normalized_lower(nickname)) DO UPDATE SET
-                nickname = excluded.nickname, city = excluded.city
-        """, (nickname, city))
+                nickname = excluded.nickname, city = excluded.city,
+                slides_url = CASE WHEN ? THEN excluded.slides_url ELSE proposals.slides_url END
+        """, (nickname, city, slides_url, "slides_url" in data))
 
 
 def ballot_counts(connection):
@@ -223,7 +255,7 @@ def show_proposals():
     with database() as connection:
         cursor = connection.execute("SELECT * FROM proposals ORDER BY id")
         headers = [column[0] for column in cursor.description]
-        rows = [tuple(str(value) for value in row) for row in cursor]
+        rows = [tuple("" if value is None else str(value) for value in row) for row in cursor]
 
     widths = [max(len(value) for value in column) for column in zip(headers, *rows)]
     print(" | ".join(header.ljust(width) for header, width in zip(headers, widths)))
@@ -272,6 +304,10 @@ def get_state():
         participants, ballots = ballot_counts(connection)
         if phase == 1:
             cities = [{"id": index, "name": "?"} for index in range(1, participants + 1)]
+        elif phase == 2:
+            cities = [dict(row) for row in connection.execute(
+                "SELECT id, city AS name, slides_url FROM proposals ORDER BY id"
+            )]
         else:
             cities = [dict(row) for row in connection.execute(
                 "SELECT id, city AS name FROM proposals ORDER BY id"

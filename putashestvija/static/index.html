@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Путашествија</title>
-    <link rel="stylesheet" href="/styles.css?v=9">
-    <script src="/app.js?v=12" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=10">
+    <script src="/app.js?v=13" defer></script>
 </head>
 <body>
     <main>
@@ -33,6 +33,8 @@
                 <p class="message" id="place-message" role="status"></p>
                 <div class="place-results" id="place-results" aria-label="Резултати претраге места" hidden></div>
                 <p class="hint place-attribution">Подаци © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> доприносиоци.</p>
+                <label for="proposal-slides">Линк за презентацију (опционо)</label>
+                <input id="proposal-slides" name="slides_url" type="url" maxlength="2048" placeholder="Google Slides или Google Drive">
                 <button class="submit" type="submit" id="submit-proposal" disabled>Пошаљидер предлог</button>
                 <p class="hint">Користидер исти надимак да измениш свој предлог.</p>
                 <p class="message" id="proposal-message" role="status"></p>
