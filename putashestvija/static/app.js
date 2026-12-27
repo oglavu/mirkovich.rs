@@ -21,6 +21,7 @@ let voterSignature = "";
 let ranking = new Map();
 let rankButtons = new Map();
 let orbitLabels = [];
+let revealedCount = 0;
 let radius = 0;
 let angle = 0;
 let lastFrame = 0;
@@ -155,15 +156,24 @@ function animateWheel(now) {
 new ResizeObserver(layoutWheel).observe(wheel);
 requestAnimationFrame(animateWheel);
 
+window.addEventListener("keydown", (event) => {
+    if (state?.phase !== 2 || event.code !== "Space" || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (event.repeat || revealedCount >= state.cities.length) return;
+    revealedCount++;
+    renderWheel();
+});
+
 function renderWheel() {
     const winners = new Set(state.winners || []);
-    const signature = JSON.stringify([state.phase, state.cities, [...winners]]);
+    const signature = JSON.stringify([state.phase, state.cities, [...winners], revealedCount]);
     if (signature !== wheelSignature) {
         wheelSignature = signature;
         labels.replaceChildren();
-        orbitLabels = state.cities.map((city) => {
+        orbitLabels = state.cities.map((city, index) => {
             if (winners.has(city.id)) return null;
-            const hasSlides = state.phase === 2 && city.slides_url;
+            const revealed = state.phase > 2 || (state.phase === 2 && index < revealedCount);
+            const hasSlides = revealed && state.phase === 2 && city.slides_url;
             const label = document.createElement(hasSlides ? "a" : "span");
             if (hasSlides) {
                 label.href = city.slides_url;
@@ -172,7 +182,7 @@ function renderWheel() {
                 label.setAttribute("aria-label", `Отвори презентацију за ${city.name}`);
             }
             label.className = "wheel-label";
-            label.textContent = state.phase === 1 ? "?" : city.name;
+            label.textContent = revealed ? city.name : "?";
             labels.append(label);
             return label;
         });
@@ -318,6 +328,7 @@ function applyState(data) {
     const previousState = state;
     const previousPhase = state?.phase;
     state = data;
+    if (previousPhase !== state.phase) revealedCount = 0;
     const hasDetails = [1, 3, 5].includes(state.phase);
     board.classList.toggle("has-details", hasDetails);
     byId("details").hidden = !hasDetails;
