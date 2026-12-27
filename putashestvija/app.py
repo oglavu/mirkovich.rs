@@ -75,19 +75,38 @@ def initialize():
             CREATE UNIQUE INDEX IF NOT EXISTS proposals_nickname_lower ON proposals(normalized_lower(nickname));
             CREATE UNIQUE INDEX IF NOT EXISTS proposals_city_lower ON proposals(normalized_lower(city));
 
+            CREATE TABLE IF NOT EXISTS voters (
+                id INTEGER PRIMARY KEY,
+                nickname TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS voters_nickname_lower ON voters(normalized_lower(nickname));
+        """)
+
+        # The old schema only allowed proposers to vote.
+        foreign_keys = connection.execute("PRAGMA foreign_key_list(rankings)")
+        if any(key[3] == "voter_id" and key[2] == "proposals" for key in foreign_keys):
+            if connection.execute("SELECT 1 FROM rankings LIMIT 1").fetchone():
+                raise RuntimeError("Expected an empty rankings table before enabling open voting.")
+            connection.execute("DROP TABLE rankings")
+            if current_phase(connection) >= 3:
+                connection.execute("INSERT INTO voters (id, nickname) SELECT id, nickname FROM proposals")
+
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS rankings (
-                voter_id INTEGER NOT NULL REFERENCES proposals(id),
+                voter_id INTEGER NOT NULL REFERENCES voters(id),
                 city_id INTEGER NOT NULL REFERENCES proposals(id),
                 rank INTEGER NOT NULL CHECK (rank > 0),
                 PRIMARY KEY (voter_id, city_id),
                 UNIQUE (voter_id, rank)
-            );
-
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS scores (
                 city_id INTEGER PRIMARY KEY REFERENCES proposals(id),
                 score INTEGER NOT NULL
-            );
-
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS place_searches (
                 query TEXT PRIMARY KEY,
                 results TEXT NOT NULL
@@ -245,12 +264,6 @@ def submit_proposal(data):
         """, (nickname, city, slides_url, "slides_url" in data))
 
 
-def ballot_counts(connection):
-    participants = connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
-    ballots = connection.execute("SELECT COUNT(DISTINCT voter_id) FROM rankings").fetchone()[0]
-    return participants, ballots
-
-
 def show_proposals():
     with database() as connection:
         cursor = connection.execute("SELECT * FROM proposals ORDER BY id")
@@ -281,29 +294,29 @@ def submit_ballot(data):
     with database(write=True) as connection:
         if current_phase(connection) != 3:
             raise RequestError(f"Касно {nickname} на Косово стиже. Гласање је завршено.", 409)
-        voter = connection.execute("SELECT id FROM proposals WHERE normalized_lower(nickname) = normalized_lower(?)", (nickname,)).fetchone()
-        if voter is None:
-            raise RequestError(f"Касно {nickname} на Косово стиже. Користи исти надимак којим си послао предлог.")
         cities = {row[0] for row in connection.execute("SELECT id FROM proposals")}
         if len(ranking) != len(cities) or set(ranking) != cities:
             raise RequestError("Рангирајдер сваку дестинацију тачно једном пре слања гласа.")
-        voter_id = voter["id"]
+        connection.execute("""
+            INSERT INTO voters (nickname) VALUES (?)
+            ON CONFLICT(normalized_lower(nickname)) DO NOTHING
+        """, (nickname,))
+        voter_id = connection.execute(
+            "SELECT id FROM voters WHERE normalized_lower(nickname) = normalized_lower(?)", (nickname,)
+        ).fetchone()[0]
         connection.execute("DELETE FROM rankings WHERE voter_id = ?", (voter_id,))
         connection.executemany(
             "INSERT INTO rankings (voter_id, city_id, rank) VALUES (?, ?, ?)",
             [(voter_id, city_id, rank) for rank, city_id in enumerate(ranking, 1)],
         )
-        participants, ballots = ballot_counts(connection)
-        if ballots == participants:
-            tally(connection)
 
 
 def get_state():
     with database() as connection:
         phase = current_phase(connection)
-        participants, ballots = ballot_counts(connection)
         if phase == 1:
-            cities = [{"id": index, "name": "?"} for index in range(1, participants + 1)]
+            count = connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+            cities = [{"id": index, "name": "?"} for index in range(1, count + 1)]
         elif phase == 2:
             cities = [dict(row) for row in connection.execute(
                 "SELECT id, city AS name, slides_url FROM proposals ORDER BY id"
@@ -312,16 +325,25 @@ def get_state():
             cities = [dict(row) for row in connection.execute(
                 "SELECT id, city AS name FROM proposals ORDER BY id"
             )]
-        state = {"phase": phase, "cities": cities, "participants": participants, "ballots": ballots}
-        state["voters"] = [
-            {"nickname": row["nickname"], "voted": bool(row["voted"])}
-            for row in connection.execute("""
-                SELECT p.nickname, EXISTS (
-                    SELECT 1 FROM rankings r WHERE r.voter_id = p.id
-                ) AS voted
-                FROM proposals p ORDER BY normalized_lower(p.nickname)
+        if phase <= 2:
+            voter_rows = connection.execute("""
+                SELECT nickname, 0 AS voted FROM proposals ORDER BY normalized_lower(nickname)
             """)
+        else:
+            voter_rows = connection.execute("""
+                SELECT v.nickname, EXISTS (
+                    SELECT 1 FROM rankings r WHERE r.voter_id = v.id
+                ) AS voted
+                FROM voters v ORDER BY normalized_lower(v.nickname)
+            """)
+        voters = [
+            {"nickname": row["nickname"], "voted": bool(row["voted"])}
+            for row in voter_rows
         ]
+        state = {
+            "phase": phase, "cities": cities, "voters": voters,
+            "participants": len(voters), "ballots": sum(voter["voted"] for voter in voters),
+        }
         if phase == 5:
             scores = [dict(row) for row in connection.execute("""
                 SELECT p.id, p.city AS name, s.score
@@ -332,7 +354,7 @@ def get_state():
             votes = {}
             for row in connection.execute("""
                 SELECT voter.id, voter.nickname, r.city_id, r.rank
-                FROM rankings r JOIN proposals voter ON voter.id = r.voter_id
+                FROM rankings r JOIN voters voter ON voter.id = r.voter_id
                 ORDER BY normalized_lower(voter.nickname), r.rank
             """):
                 vote = votes.setdefault(row["id"], {"nickname": row["nickname"], "ranking": []})
@@ -371,15 +393,17 @@ def change_phase(phase, force=False):
         current = current_phase(connection)
         if phase == current:
             return phase
-        if current == 3 and phase == 5 and force:
-            if ballot_counts(connection)[1] == 0:
+        if current == 3 and phase == 5:
+            if not connection.execute("SELECT 1 FROM rankings LIMIT 1").fetchone():
                 raise RequestError("At least one ballot is required to calculate results.")
             tally(connection)
             return phase
         if (current, phase) not in {(1, 2), (2, 1), (2, 3)}:
-            raise RequestError("Open proposals (1), then pitches (2), then voting (3). Results are automatic, or close voting early with phase 5 --force.")
+            raise RequestError("Open proposals (1), then pitches (2), then voting (3). Close voting with phase 5.")
         if phase == 2 and not connection.execute("SELECT 1 FROM proposals LIMIT 1").fetchone():
             raise RequestError("At least one place must be proposed before closing proposals.")
+        if phase == 3:
+            connection.execute("INSERT INTO voters (id, nickname) SELECT id, nickname FROM proposals")
         set_phase(connection, phase)
         return phase
 
@@ -429,7 +453,7 @@ def main():
     commands.add_parser("proposals", help="Print the complete proposals table.")
     phase_command = commands.add_parser("phase")
     phase_command.add_argument("number", type=int, choices=range(1, 6), nargs="?")
-    phase_command.add_argument("--force", action="store_true", help="Close voting early when moving to phase 5.")
+    phase_command.add_argument("--force", action="store_true", help="Optional when closing voting with phase 5.")
     args = parser.parse_args()
     if args.command == "proposals":
         show_proposals()
@@ -442,7 +466,7 @@ def main():
             if args.force or args.number is not None:
                 change_phase(args.number, force=args.force)
             state = get_state()
-            print(f"Phase {state['phase']} | {state['participants']} proposals | {state['ballots']} ballots")
+            print(f"Phase {state['phase']} | {len(state['cities'])} proposals | {state['ballots']} ballots")
         except RequestError as error:
             sys.exit(str(error))
 

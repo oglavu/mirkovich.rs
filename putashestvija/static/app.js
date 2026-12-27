@@ -241,7 +241,7 @@ function renderRanking() {
         }
     }
     updateRanks();
-    byId("ballot-count").textContent = `Још се чека: ${state.participants - state.ballots}`;
+    byId("ballot-count").textContent = `Предато гласова: ${state.ballots}`;
 }
 
 function renderVoters() {
