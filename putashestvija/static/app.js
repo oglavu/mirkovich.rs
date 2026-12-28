@@ -173,7 +173,7 @@ function renderWheel() {
         orbitLabels = state.cities.map((city, index) => {
             if (winners.has(city.id)) return null;
             const revealed = state.phase > 2 || (state.phase === 2 && index < revealedCount);
-            const hasSlides = revealed && state.phase === 2 && city.slides_url;
+            const hasSlides = revealed && state.phase <= 3 && city.slides_url;
             const label = document.createElement(hasSlides ? "a" : "span");
             if (hasSlides) {
                 label.href = city.slides_url;

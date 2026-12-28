@@ -317,7 +317,7 @@ def get_state():
         if phase == 1:
             count = connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
             cities = [{"id": index, "name": "?"} for index in range(1, count + 1)]
-        elif phase == 2:
+        elif phase in (2, 3):
             cities = [dict(row) for row in connection.execute(
                 "SELECT id, city AS name, slides_url FROM proposals ORDER BY id"
             )]
